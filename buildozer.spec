@@ -19,7 +19,7 @@ source.include_exts = py,png,jpg,kv,atlas
 source.exclude_dirs = tests, .git, .github, venv, .venv
 
 # Versi aplikasi
-version = 0.1.0
+version = 0.1.1
 
 # Ikon aplikasi (disalin dari Sosmed Scanner; ganti dengan ikon
 # KualitasID sendiri sebelum rilis)

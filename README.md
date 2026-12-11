@@ -69,8 +69,25 @@ uji asap ini yang menangkapnya.
 5. Baru setelah itu promosi (Threads / Dev.to / X) dan update
    listing SideProjectors.
 
+## Build AAB untuk Play Store
+
+Play Store hanya menerima format **AAB** (Android App Bundle),
+bukan APK. Jalurnya sudah disiapkan:
+
+- `buildozer.spec` memakai `android.release_artifact = aab`
+  (hanya berlaku untuk build release; APK debug tidak berubah).
+- Workflow **Build AAB (Play Store)** (`.github/workflows/build-aab.yml`)
+  hanya jalan manual dari tab Actions → *Run workflow*. Hasilnya
+  muncul sebagai artifact `kualitasid-aab` di halaman run.
+- AAB untuk Play Console wajib **ditandatangani** dengan kunci
+  unggah (keystore `.jks`). Kuncinya disimpan sebagai GitHub
+  Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
+  `KEY_PASSWORD`) — tidak pernah sebagai file di repo. Tanpa
+  secret itu, build tetap jalan tetapi AAB-nya tanpa tanda tangan
+  (hanya untuk uji jalur build, tidak bisa diunggah ke Play).
+
 ## Catatan
 
 - Semua NIK di tes adalah **dummy sintetis** (kode provinsi 32
   Jawa Barat, tanggal fiktif) — bukan NIK orang sungguhan.
-- Versi: 0.1.0.
+- Versi: 0.1.1.
