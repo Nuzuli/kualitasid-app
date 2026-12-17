@@ -27,11 +27,24 @@ NIK, NPWP, nomor HP, tanggal, plat nomor, dan provinsi.
 NIK yang ditampilkan di layar selalu **tersamarkan**
 (`327301******0004`).
 
+## Riwayat cek (v0.1.2)
+
+Setiap cek disimpan sebagai riwayat **hanya di HP ini** (folder
+data privat aplikasi, `riwayat.json`). Yang disimpan cuma jenis
+cek, nilai **tersamar** (maksimal 2 karakter awal + `***` + 2
+karakter akhir, mis. NIK dummy `32***04`; nilai pendek disamarkan
+lebih ketat), skor, status, dan waktu cek. **Nilai asli tidak
+pernah disimpan.** Tombol **Riwayat** menampilkan 20 cek terakhir,
+tombol **Hapus Riwayat** menghapus seluruh riwayat dari HP kapan
+saja (dua ketuk untuk konfirmasi). Fitur ini tidak menambah izin
+apa pun dan aplikasi tetap tanpa internet.
+
 ## Struktur proyek
 
 | File | Isi |
 |---|---|
 | `engine.py` | Mesin pemeriksa, stdlib-only, bisa diimpor tanpa Kivy |
+| `history.py` | Riwayat cek lokal tersamar, stdlib-only, tanpa Kivy |
 | `main.py` | UI Kivy (Indonesia, portrait, satu nilai per cek) |
 | `tests/test_engine.py` | Tes pytest untuk mesin |
 | `tests/smoke_ui.py` | Uji asap headless Kivy (WAJIB lolos sebelum rilis UI) |
@@ -90,4 +103,4 @@ bukan APK. Jalurnya sudah disiapkan:
 
 - Semua NIK di tes adalah **dummy sintetis** (kode provinsi 32
   Jawa Barat, tanggal fiktif) — bukan NIK orang sungguhan.
-- Versi: 0.1.1.
+- Versi: 0.1.2.

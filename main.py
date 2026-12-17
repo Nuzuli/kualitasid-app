@@ -5,6 +5,13 @@ ketuk "Periksa", lalu hasil valid/tidak valid beserta penjelasannya
 muncul. Semua pemeriksaan berjalan lokal di HP (mesin stdlib-only
 di engine.py) — tidak ada jaringan sama sekali.
 
+Riwayat cek (v0.1.2): setiap cek disimpan LOKAL di folder data
+privat aplikasi (user_data_dir/riwayat.json) dengan nilai yang
+sudah TERSAMAR (history.py) — nilai asli tidak pernah disimpan.
+Tombol Riwayat menampilkan 20 cek terakhir; Hapus Riwayat
+menghapus file-nya (dua ketuk: ketuk pertama meminta konfirmasi).
+Tidak ada izin baru dan tetap tanpa INTERNET.
+
 Struktur UI meniru Sosmed Scanner v0.1.3 (main.py 272 baris):
 tata letak tegak, palet teal/hijau, tanpa simbol centang/silang
 (font bawaan HP kelas bawah tidak punya glyph itu dan
@@ -18,6 +25,8 @@ ditekan tidak dipakai. py_compile TIDAK menangkap kesalahan ini;
 hanya uji asap headless (tests/smoke_ui.py) yang menangkapnya.
 """
 
+import os
+
 from kivy.app import App
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
@@ -27,6 +36,7 @@ from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 
 from engine import KINDS, LABEL_KIND, check_one, score_value
+from history import DISPLAY_ENTRIES, HistoryStore, format_entry
 
 # --- Palet warna (angka 0-1, format Kivy) ------------------------------
 TEAL = (0.0, 0.55, 0.50, 1)        # tombol Periksa
@@ -41,6 +51,15 @@ class KualitasIDApp(App):
     title = "KualitasID"
 
     def build(self):
+        # Riwayat lokal tersamar. Env var hanya untuk uji asap headless
+        # (mengarahkan file ke folder sementara); di HP selalu
+        # user_data_dir, folder privat aplikasi.
+        history_path = os.environ.get("KUALITASID_HISTORY_PATH") or os.path.join(
+            self.user_data_dir, "riwayat.json"
+        )
+        self.history = HistoryStore(history_path)
+        self._clear_armed = False
+
         root = BoxLayout(orientation="vertical", padding=16, spacing=10)
 
         root.add_widget(
@@ -104,6 +123,33 @@ class KualitasIDApp(App):
         self.check_button.bind(on_release=self._on_check)
         root.add_widget(self.check_button)
 
+        # Baris riwayat: lihat 20 cek terakhir / hapus semuanya.
+        history_row = BoxLayout(
+            orientation="horizontal", spacing=10, size_hint_y=None, height="48dp"
+        )
+        self.history_button = Button(
+            text="Riwayat",
+            font_size="16sp",
+            color=TEXT_WHITE,
+            background_normal="",
+            background_color=ROW_GREY,
+            background_down="",
+        )
+        self.history_button.bind(on_release=self._on_show_history)
+        history_row.add_widget(self.history_button)
+        self.clear_history_button = Button(
+            text="Hapus Riwayat",
+            font_size="16sp",
+            color=TEXT_WHITE,
+            background_normal="",
+            background_color=ROW_RED,
+            background_down="",
+        )
+        self.clear_history_button.bind(on_release=self._on_clear_history)
+        history_row.add_widget(self.clear_history_button)
+        root.add_widget(history_row)
+        self._refresh_history_button()
+
         # Panel hasil yang bisa digulir (penjelasan bisa panjang).
         self.result_label = Label(
             text="",
@@ -131,7 +177,7 @@ class KualitasIDApp(App):
 
         root.add_widget(
             Label(
-                text="Semua dicek di HP, tanpa internet. NIK ditampilkan tersamarkan.",
+                text="Dicek di HP, tanpa internet. Riwayat tersamar.",
                 font_size="13sp",
                 color=TEXT_DIM,
                 size_hint_y=None,
@@ -175,6 +221,62 @@ class KualitasIDApp(App):
         lines.append("")
         lines.append(result["penjelasan"])
         self.result_label.text = "\n".join(lines)
+        # Simpan ke riwayat lokal — history.py hanya menyimpan nilai
+        # tersamar, nilai asli tidak pernah ditulis ke file.
+        self._clear_armed = False
+        self.clear_history_button.text = "Hapus Riwayat"
+        try:
+            self.history.add(self.kind, value, skor, status)
+        except OSError:
+            pass  # riwayat gagal simpan tidak boleh mengganggu hasil cek
+        self._refresh_history_button()
+
+    # --- Riwayat ----------------------------------------------------------
+
+    def _refresh_history_button(self):
+        count = len(self.history.load())
+        self.history_button.text = f"Riwayat ({count})" if count else "Riwayat"
+
+    def _on_show_history(self, _instance):
+        self._clear_armed = False
+        self.clear_history_button.text = "Hapus Riwayat"
+        entries = self.history.load()[:DISPLAY_ENTRIES]
+        lines = ["Riwayat cek (nilai tersamar, hanya tersimpan di HP ini)"]
+        lines.append("")
+        if not entries:
+            lines.append("Belum ada riwayat. Lakukan cek dulu ya.")
+        else:
+            for i, entry in enumerate(entries, 1):
+                label = LABEL_KIND.get(entry["jenis"], entry["jenis"])
+                lines.append(f"{i}. {format_entry(entry, label)}")
+            lines.append("")
+            lines.append(
+                "Nilai asli tidak pernah disimpan. "
+                "Ketuk Hapus Riwayat untuk menghapus semuanya."
+            )
+        self.result_label.text = "\n".join(lines)
+
+    def _on_clear_history(self, _instance):
+        """Dua ketuk: ketuk pertama meminta konfirmasi, kedua menghapus."""
+        if not self.history.load():
+            self._clear_armed = False
+            self.clear_history_button.text = "Hapus Riwayat"
+            self.result_label.text = "Riwayat sudah kosong, tidak ada yang dihapus."
+            return False
+        if not self._clear_armed:
+            self._clear_armed = True
+            self.clear_history_button.text = "Yakin hapus?"
+            self.result_label.text = (
+                "Hapus semua riwayat cek dari HP ini?\n"
+                "Ketuk tombol Yakin hapus? sekali lagi untuk menghapus."
+            )
+            return False
+        self.history.clear()
+        self._clear_armed = False
+        self.clear_history_button.text = "Hapus Riwayat"
+        self._refresh_history_button()
+        self.result_label.text = "Riwayat sudah dihapus dari HP ini."
+        return True
 
 
 if __name__ == "__main__":
