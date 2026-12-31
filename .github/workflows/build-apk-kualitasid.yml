@@ -1,0 +1,135 @@
+name: Build APK 16KB (uji, tanpa release)
+
+# Manual saja. TIDAK jalan saat push, TIDAK membuat Release.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      ACLOCAL_PATH: /usr/share/aclocal
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Ambil kode
+        uses: actions/checkout@v4
+      - name: Siapkan Python 3.14 (syarat p4a develop)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Siapkan Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Pasang dependensi sistem
+        run: |
+          sudo apt-get update
+          # libltdl-dev + libtool-bin WAJIB di Ubuntu 24.04: resep
+          # libffi p4a menjalankan autoreconf yang butuh makro
+          # LT_SYS_SYMBOL_USCORE dari ltdl.m4 (paket libltdl-dev,
+          # BUKAN libtool). Tanpa itu: "configure.ac:215: error:
+          # possibly undefined macro: LT_SYS_SYMBOL_USCORE"
+          # (run #46, issue #20). ACLOCAL_PATH di bawah memastikan
+          # aclocal menemukan makro itu.
+          sudo apt-get install -y git zip unzip autoconf libtool libtool-bin libltdl-dev pkg-config zlib1g-dev libncurses-dev cmake libffi-dev libssl-dev automake
+      - name: Pasang Buildozer terbaru
+        run: |
+          python -m pip install --upgrade pip
+          pip install "git+https://github.com/kivy/buildozer.git@master" cython
+      - name: Siapkan Android SDK stabil (build-tools 36.0.0)
+        # Buildozer mengejar build-tools TERBARU dari daftar sdkmanager,
+        # termasuk versi uji coba 38.0.0rc2 yang tidak ada di kanal
+        # stabil -> "Warning: Failed to find package
+        # build-tools;38.0.0rc2", build mati sebelum mulai
+        # (run #45, issue #19; pola sama run #6 dulu).
+        # Solusi terbukti: SDK disiapkan duluan persis di folder yang
+        # dipakai Buildozer, berisi build-tools STABIL 36.0.0 +
+        # platform API 36, dan spec memakai android.skip_update = True
+        # supaya Buildozer tidak menimpanya dengan versi uji coba.
+        run: |
+          exec > >(tee "$GITHUB_WORKSPACE/sdk-setup.log") 2>&1
+          set -e
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR"
+          cd /tmp
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-6514223_latest.zip
+          unzip -q commandlinetools-linux-6514223_latest.zip
+          if [ -d /tmp/cmdline-tools ]; then mv /tmp/cmdline-tools "$SDK_DIR/tools"; fi
+          if [ -d /tmp/tools ]; then mv /tmp/tools "$SDK_DIR/tools"; fi
+          ls -l "$SDK_DIR/tools/bin/sdkmanager"
+          SDKMANAGER="$SDK_DIR/tools/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+      - name: Build APK debug
+        run: |
+          set +e
+          timeout 2700 buildozer android debug 2>&1 | tee build-full.log
+          exit "${PIPESTATUS[0]}"
+      - name: Unggah APK sebagai artifact (bukan Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-16kb-uji
+          path: bin/*.apk
+      - name: Cek alignment 16 KB
+        run: |
+          python3 - <<'EOF'
+          import zipfile, struct, glob, sys
+          apks=sorted(glob.glob("bin/*.apk"))
+          if not apks:
+              print("TIDAK ADA APK di bin/"); sys.exit(1)
+          apk=apks[-1]
+          print("APK:",apk)
+          bad=[]; checked=0
+          with zipfile.ZipFile(apk) as z:
+              for n in z.namelist():
+                  if n.startswith("lib/arm64-v8a/") and n.endswith(".so") and "libpybundle" not in n:
+                      d=z.read(n)
+                      if d[:4]!=b"\x7fELF": continue
+                      checked+=1
+                      phoff=struct.unpack("<Q",d[32:40])[0]; phentsize=struct.unpack("<H",d[54:56])[0]; phnum=struct.unpack("<H",d[56:58])[0]
+                      aligns=[]
+                      for i in range(phnum):
+                          off=phoff+i*phentsize
+                          if struct.unpack("<I",d[off:off+4])[0]==1:
+                              aligns.append(struct.unpack("<Q",d[off+48:off+56])[0])
+                      print(n, [hex(a) for a in aligns])
+                      if not aligns or min(aligns)<16384: bad.append(n)
+          if checked==0:
+              print("TIDAK ADA library arm64 yang bisa dicek"); sys.exit(1)
+          if bad:
+              print("BELUM 16 KB:",bad); sys.exit(1)
+          print(f"LOLOS 16 KB: {checked} library arm64 semua p_align >= 0x4000")
+          EOF
+      - name: Laporkan log error ke issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'EOF'
+          import os, re
+          run=os.environ.get("GITHUB_RUN_NUMBER","?")
+          def clean(path):
+              if not os.path.exists(path): return []
+              raw=open(path,errors="replace").read()
+              raw=re.sub(r"\x1b\[[0-9;]*m","",raw)
+              return [ln[:300] for ln in raw.splitlines()]
+          lines=clean("build-full.log")
+          keys=re.compile(r"error|failed|exception|traceback|warning: failed",re.I)
+          picked=[ln for ln in lines if keys.search(ln)][-40:]
+          tail=[ln for ln in lines if not ln.startswith("#")][-40:]
+          seen=set(); body_lines=[]
+          for ln in picked+["... (ekor log) ..."]+tail:
+              if ln not in seen:
+                  seen.add(ln); body_lines.append(ln)
+          sdk=clean("sdk-setup.log")[-20:]
+          body=f"Build 16KB gagal run #{run}\n```\n"+"\n".join(body_lines)+"\n```\n"
+          if sdk:
+              body+="\nsdk-setup.log (20 baris terakhir):\n```\n"+"\n".join(sdk)+"\n```\n"
+          open("issue-body.md","w").write(body[:30000])
+          EOF
+          gh issue create --title "Build 16KB gagal run #${{ github.run_number }}" --body-file issue-body.md
